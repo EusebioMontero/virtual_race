@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0f1419">
-<title>Odómetro AR</title>
+<title>Globos</title>
 <style>
   :root { --bg:#0f1419; --fg:#e8eef4; --muted:#8a99a8; --accent:#3ddc97; --warn:#ffb454; --card:#1a232c; }
   * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
@@ -93,8 +93,8 @@
 <body>
 
 <div id="landing">
-  <h1>Odómetro AR</h1>
-  <p>Pulsa <b>Marcar inicio</b> y la página calcula cuántos grados giras y cuántos metros avanzas desde ese punto, con un mapa cenital del recorrido.</p>
+  <h1>Globos</h1>
+  <p>Una carrera para reventar 5 globos con 10 disparos. Pulsa <b>Marcar inicio</b> y ve de un globo a otro: el mapa te guía y va marcando cuánto giras y cuántos metros avanzas.</p>
   <div id="status">Comprobando compatibilidad…</div>
 
   <button id="btnXR" class="mode main" disabled>
@@ -342,11 +342,11 @@ class FreeGrid {
 }
 
 /*
- * Odómetro: a partir del momento de arm() + primera muestra válida toma el punto y el rumbo
+ * Recorrido: a partir del momento de arm() + primera muestra válida toma el punto y el rumbo
  * de inicio como origen. Ejes del mapa: r = derecha, f = adelante (respecto al rumbo inicial).
  * Muestra de entrada: { x, z, h, ok } en el mundo (x derecha, z hacia atrás), h en grados.
  */
-class Odometer {
+class Tracker {
   constructor(opts = {}) { this.minStep = opts.minStep ?? 0.02; this.clear(); }
   clear() { this.pending = false; this.started = false; this.lost = false; this.s = null; }
   arm() { this.clear(); this.pending = true; }
@@ -514,7 +514,7 @@ class Course {
 (() => {
   const $ = id => document.getElementById(id);
   const app = $('app'), mapC = $('map'), ctx = mapC.getContext('2d'), cam = $('cam');
-  const odo = new Odometer();
+  const tracker = new Tracker();
 
   let mode = null;                 // 'xr' | 'gyro' | 'sim'
   let mapMode = 'start';           // 'start' (arriba = rumbo inicial) | 'head' (arriba = rumbo actual)
@@ -556,7 +556,7 @@ class Course {
 
   // ---------- Arranque y parada ----------
   function openApp(m) {
-    mode = m; odo.clear(); resetHud(); lastHeading = 0;
+    mode = m; tracker.clear(); resetHud(); lastHeading = 0;
     floor.y = null; floor.samples = []; floor.detected = false;
     scan.state = 'idle'; scan.grid = null; noteUntil = 0;
     mapMode = 'start'; $('btnMap').textContent = 'Mapa: inicio ↑';
@@ -567,8 +567,8 @@ class Course {
   }
 
   function endAll() {
-    if (odo.started && odo.s.path.length > 1) {
-      const s = odo.s;
+    if (tracker.started && tracker.s.path.length > 1) {
+      const s = tracker.s;
       lastRun = { dist: s.dist, straight: s.straight, rel: s.rel, total: s.total, path: s.path.slice() };
       $('btnCsv').style.display = 'block';
     }
@@ -651,7 +651,7 @@ class Course {
   function updateAim(now) {
     const W = arC.clientWidth, H = arC.clientHeight, ball = hitAR && hitAR.ball;
     const was = aim.armed;
-    aim.update(now, !!course && !course.done && odo.started && !!ball && course.inRange(odo.s.cur) && pointInEllipse(W / 2, H / 2, ball, 4));
+    aim.update(now, !!course && !course.done && tracker.started && !!ball && course.inRange(tracker.s.cur) && pointInEllipse(W / 2, H / 2, ball, 4));
     if (!was && aim.armed && navigator.vibrate) navigator.vibrate(40);   // aviso táctil: ya se puede disparar
   }
 
@@ -701,13 +701,13 @@ class Course {
   // ---------- Cada fotograma ----------
   let lastBtnText = '', lastScanLabel = '';
   function tick(p, banner) {
-    odo.update(p);
+    tracker.update(p);
     const now = performance.now();
-    if ((mode === 'sim' || mode === 'xr') && odo.started) {
+    if ((mode === 'sim' || mode === 'xr') && tracker.started) {
       // En AR real el espacio es menor (±4 m) y la posición tiene más ruido (radio de 0,5 m)
       if (!course) { course = makeCourse(); course.start(now); }
       // Los puntos no se capturan solos: hay que estar a menos de `radius` m y disparar (fire)
-      const inR = course.inRange(odo.s.cur);
+      const inR = course.inRange(tracker.s.cur);
       if (inR && !wasInRange && navigator.vibrate) navigator.vibrate(25);   // aviso táctil al entrar en el radio
       wasInRange = inR;
     }
@@ -718,7 +718,7 @@ class Course {
       const sl = scan.state === 'scanning' ? 'Terminar' : (scan.state === 'done' || scan.state === 'poor' ? 'Reescanear' : 'Escanear');
       if (sl !== lastScanLabel) { $('btnScan').textContent = sl; lastScanLabel = sl; }
     }
-    const label = odo.started ? 'Reiniciar inicio' : (odo.pending ? 'Esperando…' : 'Marcar inicio');
+    const label = tracker.started ? 'Reiniciar inicio' : (tracker.pending ? 'Esperando…' : 'Marcar inicio');
     if (label !== lastBtnText) { $('btnStart').textContent = label; lastBtnText = label; }
     updateHud();
     drawMap();
@@ -730,8 +730,8 @@ class Course {
   }
 
   function updateHud() {
-    if (!odo.started) return;
-    const s = odo.s, noPos = mode === 'gyro';
+    if (!tracker.started) return;
+    const s = tracker.s, noPos = mode === 'gyro';
     $('vRot').textContent = (s.rel >= 0 ? '↻ ' : '↺ ') + Math.abs(s.rel).toFixed(0) + '°';
     $('sRot').textContent = 'acumulado ' + s.total.toFixed(0) + '°';
     if (noPos) {
@@ -752,7 +752,7 @@ class Course {
     if (mode !== 'xr' || !xr) return;
     if (!xr.depthOk) { showNote('Este móvil o navegador no ofrece profundidad (depth-sensing): los puntos serán aleatorios'); return; }
     if (xr.hitSrc && !floor.detected) { showNote('Apunta al suelo hasta ver «suelo detectado ✓» y vuelve a pulsar'); return; }
-    odo.clear(); course = null; resetHud();            // escanear cancela la carrera en curso
+    tracker.clear(); course = null; resetHud();            // escanear cancela la carrera en curso
     scan.state = 'scanning'; scan.grid = null; scan.t0 = performance.now(); scan.frames = 0; scan.noDepth = 0;
   }
 
@@ -791,9 +791,9 @@ class Course {
   function makeCourse() {
     const opts = { radius: SHOT_RANGE, shots: SHOTS, limit: mode === 'xr' ? 4 : 5 };   // disparar: a menos de 1 m y solo 10 disparos (también en el simulador)
     if (mode === 'xr' && scan.grid && (scan.state === 'done' || scan.state === 'poor')) {
-      const p0 = odo.s.p0, w = scan.grid.pickPoints(5, { x: p0.x, z: p0.z }, Math.random, CLEAR_R, 0.25, [[2, 3.5], [1.5, 4.5], [1.0, 6]]);
+      const p0 = tracker.s.p0, w = scan.grid.pickPoints(5, { x: p0.x, z: p0.z }, Math.random, CLEAR_R, 0.25, [[2, 3.5], [1.5, 4.5], [1.0, 6]]);
       if (w.length) {
-        const c = new Course(w.length, Object.assign({}, opts, { pts: w.map(q => odo.worldToMap(q.x, q.z)) }));
+        const c = new Course(w.length, Object.assign({}, opts, { pts: w.map(q => tracker.worldToMap(q.x, q.z)) }));
         if (w.length < 5) c.note = '⚠ solo ' + w.length + ' sitio' + (w.length > 1 ? 's' : '') + ' libre' + (w.length > 1 ? 's' : '') + ' en lo escaneado';
         return c;
       }
@@ -818,7 +818,7 @@ class Course {
       g.textContent = 'Escaneando ' + ((now - scan.t0) / 1000).toFixed(0) + ' s · barre despacio · libres ' + st.free + ' · obstáculos ' + st.blocked;
       return;
     }
-    if (!course || !odo.started) {
+    if (!course || !tracker.started) {
       if (scan.state === 'done' || scan.state === 'poor') {
         const st = scan.grid.stats();
         g.className = ''; g.style.display = 'block';
@@ -833,10 +833,10 @@ class Course {
       g.className = course.failed ? 'over' : 'done';
       g.textContent = course.failed
         ? '¡Sin disparos! Globos explotados ' + course.idx + '/' + course.pts.length + ' · «Reiniciar inicio» = otra carrera'
-        : '¡Completado en ' + course.elapsed(now).toFixed(1) + ' s con ' + disparos(course.shots) + '! · recorrido ' + odo.s.dist.toFixed(1) + ' m · «Reiniciar inicio» = otra carrera';
+        : '¡Completado en ' + course.elapsed(now).toFixed(1) + ' s con ' + disparos(course.shots) + '! · recorrido ' + tracker.s.dist.toFixed(1) + ' m · «Reiniciar inicio» = otra carrera';
       return;
     }
-    const gd = course.guide(odo.s.cur, odo.s.rel), inR = course.inRange(odo.s.cur);
+    const gd = course.guide(tracker.s.cur, tracker.s.rel), inR = course.inRange(tracker.s.cur);
     g.className = inR ? 'ready' : '';
     const turn = Math.abs(gd.turn) < 8 ? '↑ recto' : (gd.turn > 0 ? '↻ ' : '↺ ') + Math.abs(gd.turn).toFixed(0) + '°';
     g.textContent = 'Punto ' + (course.idx + 1) + '/' + course.pts.length + ' · ' + gd.dist.toFixed(1) + ' m · '
@@ -848,8 +848,8 @@ class Course {
   // Un disparo (`hit`: ¿ha dado en el globo?; (tx, ty): dónde se tocó, para marcar el fallo).
   // Lejos del punto (> 1 m) no se dispara ni se gasta munición; a su alcance cada disparo gasta uno, acierte o falle.
   function fire(hit, tx, ty, ball) {
-    if (!course || course.done || !odo.started) return;
-    const now = performance.now(), cur = odo.s.cur, t = course.target, idx = course.idx, w = odo.mapToWorld(t.r, t.f);
+    if (!course || course.done || !tracker.started) return;
+    const now = performance.now(), cur = tracker.s.cur, t = course.target, idx = course.idx, w = tracker.mapToWorld(t.r, t.f);
     const res = course.shoot(cur, now, hit);
     if (res === 'far') {
       const d = Math.hypot(t.r - cur.r, t.f - cur.f);
@@ -886,9 +886,9 @@ class Course {
   // Disparo en la vista de cámara (cualquier toque): solo se puede si el globo lleva 3 s en la mira (y a menos de 1 m). El láser
   // sale hacia la mira (centro): acierta si el globo sigue bajo ella; si se ha escapado justo antes, falla y el rayo sigue de largo.
   function shootAR() {
-    if (!course || course.done || !odo.started) return;
+    if (!course || course.done || !tracker.started) return;
     const W = arC.clientWidth, H = arC.clientHeight, ball = hitAR && hitAR.ball, now = performance.now();
-    if (!course.inRange(odo.s.cur)) { fire(false, W / 2, H / 2, ball); return; }     // solo avisa de la distancia: no se dispara
+    if (!course.inRange(tracker.s.cur)) { fire(false, W / 2, H / 2, ball); return; }     // solo avisa de la distancia: no se dispara
     if (!aim.armed) {
       const over = !!ball && pointInEllipse(W / 2, H / 2, ball, 4), left = (AIM_HOLD - aim.held(now)) / 1000;
       showNote(over ? 'Sigue apuntando: faltan ' + left.toFixed(1) + ' s para poder disparar' : 'Pon el globo en la mira ' + (AIM_HOLD / 1000) + ' s para poder disparar', 1500);
@@ -997,14 +997,14 @@ class Course {
       if (k >= 1) flash = null;
       else strokeView(ringAt(flash.w, flash.R * (1 + k * 1.2)), 'rgba(61,220,151,' + (1 - k) + ')', 6);
     }
-    if (!course || !odo.started) return;
-    const listo = !course.done && course.inRange(odo.s.cur);   // a menos de `radius` m del punto actual: ya se puede pulsar
+    if (!course || !tracker.started) return;
+    const listo = !course.done && course.inRange(tracker.s.cur);   // a menos de `radius` m del punto actual: ya se puede pulsar
 
     // Puntos pendientes, de más lejos a más cerca
     const tg = [];
     course.pts.forEach((q, i) => {
       if (course.done || i < course.idx) return;
-      const w = odo.mapToWorld(q.r, q.f);
+      const w = tracker.mapToWorld(q.r, q.f);
       tg.push({ i, w, depth: -toV(w.x, fy, w.z)[2] });
     });
     tg.sort((a, b) => b.depth - a.depth);
@@ -1012,7 +1012,7 @@ class Course {
     // Guía en el suelo: trazos en perspectiva desde el móvil hasta el punto actual
     const cur = course.target;
     if (cur) {
-      const w = odo.mapToWorld(cur.r, cur.f), dx = w.x - cam.x, dz = w.z - cam.z, d = Math.hypot(dx, dz);
+      const w = tracker.mapToWorld(cur.r, cur.f), dx = w.x - cam.x, dz = w.z - cam.z, d = Math.hypot(dx, dz);
       for (let s = 0.8; s < d - course.radius; s += 0.3) {
         const e = Math.min(s + 0.15, d - course.radius);
         strokeView([toV(cam.x + dx / d * s, fy, cam.z + dz / d * s), toV(cam.x + dx / d * e, fy, cam.z + dz / d * e)], 'rgba(255,180,84,.7)', 3);
@@ -1053,7 +1053,7 @@ class Course {
           actx.fillText(ready ? (pointInEllipse(W / 2, H / 2, { x: c.x, y: c.y, rx, ry }, 4) ? '' : 'ponlo en la mira') : Math.hypot(t.w.x - cam.x, t.w.z - cam.z).toFixed(1) + ' m', c.x, c.y - ry - 16);                      // encima del globo: la mira (centro) queda libre
         }
       } else if (actual) {                                               // fuera de pantalla: aviso en el borde
-        const g = course.guide(odo.s.cur, odo.s.rel), right = g.turn > 0;
+        const g = course.guide(tracker.s.cur, tracker.s.rel), right = g.turn > 0;
         const txt = (right ? '' : '◀ ') + g.dist.toFixed(1) + ' m' + (right ? ' ▶' : '');
         actx.font = '700 15px system-ui,sans-serif';
         const bw = actx.measureText(txt).width + 20, bx = right ? W - bw - 8 : 8, by = H * 0.3;
@@ -1154,7 +1154,7 @@ class Course {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.fillStyle = '#0b1015'; ctx.fillRect(0, 0, w, h);
 
-    const started = odo.started, s = odo.s;
+    const started = tracker.started, s = tracker.s;
     const cur = started ? s.cur : { r: 0, f: 0 };
     const rel = started ? s.rel * D2R : 0;
     const pts = started ? s.path : [{ r: 0, f: 0 }];
@@ -1208,7 +1208,7 @@ class Course {
       for (let j = 0; j < g.n; j++) for (let i = 0; i < g.n; i++) {
         const blocked = g.isBlocked(i, j), free = !blocked && g.free[j * g.n + i] > 0;
         if (!blocked && !free) continue;
-        const c = g.center(i, j), m = odo.worldToMap(c.x, c.z);
+        const c = g.center(i, j), m = tracker.worldToMap(c.x, c.z);
         ctx.fillStyle = blocked ? 'rgba(255,90,90,.5)' : 'rgba(61,220,151,.14)';
         ctx.beginPath(); ctx.arc(m.r, m.f, rr, 0, 7); ctx.fill();
       }
@@ -1260,7 +1260,7 @@ class Course {
     ctx.fillText(mapMode === 'head' && started ? '▲ rumbo actual' : '▲ rumbo del inicio', 8, 16);
     if (!started) {
       ctx.fillStyle = 'rgba(255,255,255,.85)'; ctx.textAlign = 'center';
-      const small = w < 260, lines = odo.pending ? ['Esperando tracking…'] : (small ? ['Pulsa', '«Marcar inicio»'] : ['Pulsa «Marcar inicio»']);
+      const small = w < 260, lines = tracker.pending ? ['Esperando tracking…'] : (small ? ['Pulsa', '«Marcar inicio»'] : ['Pulsa «Marcar inicio»']);
       ctx.font = '600 ' + (small ? 12 : 14) + 'px system-ui,sans-serif';
       lines.forEach((t, i) => ctx.fillText(t, w / 2, h * 0.3 + i * (small ? 15 : 18)));   // por encima de la flecha del robot, que está en el centro
     }
@@ -1270,7 +1270,7 @@ class Course {
   function downloadCsv() {
     if (!lastRun) return;
     const r = lastRun;
-    const rows = ['# Odometro AR',
+    const rows = ['# Globos',
       '# recorrido_m,' + r.dist.toFixed(3), '# recto_m,' + r.straight.toFixed(3),
       '# giro_final_grados,' + r.rel.toFixed(1), '# giro_acumulado_grados,' + r.total.toFixed(1),
       'punto,derecha_m,adelante_m'];
@@ -1295,7 +1295,7 @@ class Course {
   app.addEventListener('beforexrselect', e => e.preventDefault());   // los toques en la interfaz no son "select" de XR
   // Disparar: en la cámara, un toque en cualquier sitio (si el globo lleva 3 s en la mira); en el mapa, el círculo del punto
   app.addEventListener('pointerdown', e => {
-    if (!course || course.done || !odo.started) return;
+    if (!course || course.done || !tracker.started) return;
     if (e.target && e.target.closest && e.target.closest('button')) return;
     const mb = mapC.getBoundingClientRect();
     const inMap = e.clientX >= mb.left && e.clientX <= mb.right && e.clientY >= mb.top && e.clientY <= mb.bottom;
@@ -1306,7 +1306,7 @@ class Course {
   $('btnGyro').addEventListener('click', startGyro);
   $('btnSim').addEventListener('click', startSim);
   $('btnCsv').addEventListener('click', downloadCsv);
-  $('btnStart').addEventListener('click', () => { if (scan.state === 'scanning') finishScan(); odo.arm(); course = null; resetHud(); });
+  $('btnStart').addEventListener('click', () => { if (scan.state === 'scanning') finishScan(); tracker.arm(); course = null; resetHud(); });
   $('btnMap').addEventListener('click', () => {
     mapMode = mapMode === 'start' ? 'head' : 'start';
     $('btnMap').textContent = mapMode === 'start' ? 'Mapa: inicio ↑' : 'Mapa: rumbo ↑';
@@ -1330,7 +1330,7 @@ class Course {
   addEventListener('keydown', e => { if (mode === 'sim' && keys[e.key]) { sim[keys[e.key]] = true; e.preventDefault(); } });
   addEventListener('keyup', e => { if (keys[e.key]) sim[keys[e.key]] = false; });
 
-  if (window.__VR_DEBUG) window.__VR_DEBUG({ odo, scan, aim, balloonPos, get course() { return course; }, floor, get pops() { return pops; }, get misses() { return misses; }, get lasers() { return lasers; }, get hitAR() { return hitAR; }, get hitMap() { return hitMap; } });   // gancho para las pruebas
+  if (window.__GAME_DEBUG) window.__GAME_DEBUG({ tracker, scan, aim, balloonPos, get course() { return course; }, floor, get pops() { return pops; }, get misses() { return misses; }, get lasers() { return lasers; }, get hitAR() { return hitAR; }, get hitMap() { return hitMap; } });   // gancho para las pruebas
   checkSupport();
 })();
 </script>
