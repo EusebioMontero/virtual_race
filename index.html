@@ -99,7 +99,7 @@
 
   <button id="btnXR" class="mode main" disabled>
     <b>AR completo (ARCore)</b>
-    <span>Giro y metros reales con la cámara del móvil. Puedes escanear el entorno con un barrido de unos segundos (usa la profundidad de ARCore) y los 5 puntos saldrán en sitios libres, sobre la cámara, para recorrerlos andando: los puntos son globos pequeños que se mueven: acércate a menos de 1 m y mantén el globo 3 s en el punto de mira (centro de la pantalla); entonces toca la pantalla para disparar el láser (el rayo dura 0,5 s). Solo tienes 10 disparos para los 5 globos: cada disparo gasta uno, aciertes o no. Solo Chrome en Android.</span>
+    <span>Giro y metros reales con la cámara del móvil. Puedes escanear el entorno con un barrido de unos segundos (usa la profundidad de ARCore) y los 5 puntos saldrán en sitios libres, sobre la cámara, para recorrerlos andando: los puntos son globos pequeños que se mueven: acércate a menos de 1 m y pon el globo en el punto de mira (centro de la pantalla) hasta sumar 3 s (si se escapa, la cuenta no se pierde); entonces toca la pantalla para disparar el láser (el rayo dura 0,5 s). Solo tienes 10 disparos para los 5 globos: cada disparo gasta uno, aciertes o no. Solo Chrome en Android.</span>
   </button>
   <button id="btnGyro" class="mode" disabled>
     <b>Cámara + giroscopio</b>
@@ -426,26 +426,23 @@ function rayExit(o, u, W, H, m = 20) {
 }
 
 /*
- * Apuntado: para poder disparar hay que mantener el globo en la mira (y a su alcance) `hold` ms seguidos. Si se escapa más de
- * `grace` ms se empieza de cero (mientras está fuera, dentro de esa tolerancia, el reloj se para). Al completarse queda "armado"
- * hasta que se pierde el blanco o se dispara.
+ * Apuntado: para poder disparar hay que tener el globo en la mira (y a su alcance) `hold` ms en total. El tiempo se acumula: si el
+ * globo se escapa la cuenta se para, y sigue donde estaba al volver a él. Al completarse queda "armado". Solo se empieza de cero
+ * tras un disparo o en una carrera nueva (reset).
  */
-const AIM_HOLD = 3000, AIM_GRACE = 250;
+const AIM_HOLD = 3000;
 class AimLock {
-  constructor(hold = AIM_HOLD, grace = AIM_GRACE) { this.hold = hold; this.grace = grace; this.reset(); }
-  reset() { this.t0 = null; this.lost = null; this.armed = false; }
-  held(now) { return this.t0 == null ? 0 : Math.max(0, Math.min(now, this.lost ?? now) - this.t0); }
+  constructor(hold = AIM_HOLD) { this.hold = hold; this.reset(); }
+  reset() { this.acc = 0; this.last = null; this.armed = false; }   // acc: ms acumulados; last: último instante con el globo en la mira (null: fuera)
+  get on() { return this.last != null; }
+  held(now) { return this.acc + (this.on ? Math.max(0, now - this.last) : 0); }
+  left(now) { return Math.max(0, this.hold - this.held(now)); }
   progress(now) { return Math.min(1, this.held(now) / this.hold); }
   // `on`: ¿está ahora el globo en la mira y a su alcance?
   update(now, on) {
-    if (on) {
-      if (this.t0 == null) this.t0 = now;
-      else if (this.lost != null) { this.t0 += now - this.lost; this.lost = null; }
-    } else if (this.t0 != null) {
-      if (this.lost == null) this.lost = now;
-      else if (now - this.lost > this.grace) { this.reset(); return; }
-    }
-    if (!this.armed && this.held(now) >= this.hold) this.armed = true;
+    if (on && this.on) this.acc += Math.max(0, now - this.last);
+    this.last = on ? now : null;
+    if (this.acc >= this.hold) this.armed = true;
   }
 }
 
@@ -705,7 +702,7 @@ class Course {
     const now = performance.now();
     if ((mode === 'sim' || mode === 'xr') && tracker.started) {
       // En AR real el espacio es menor (±4 m) y la posición tiene más ruido (radio de 0,5 m)
-      if (!course) { course = makeCourse(); course.start(now); }
+      if (!course) { course = makeCourse(); course.start(now); aim.reset(); }
       // Los puntos no se capturan solos: hay que estar a menos de `radius` m y disparar (fire)
       const inR = course.inRange(tracker.s.cur);
       if (inR && !wasInRange && navigator.vibrate) navigator.vibrate(25);   // aviso táctil al entrar en el radio
@@ -806,8 +803,9 @@ class Course {
 
   // Estado del apuntado para la franja de arriba
   function aimText(now) {
-    if (aim.armed) return '¡LISTO! Toca para disparar';
-    return aim.held(now) > 0 ? 'Apuntando… ' + ((AIM_HOLD - aim.held(now)) / 1000).toFixed(1) + ' s' : 'Mantén el globo en la mira ' + (AIM_HOLD / 1000) + ' s';
+    if (aim.armed) return aim.on ? '¡LISTO! Toca para disparar' : '¡LISTO! Vuelve a poner el globo en la mira';
+    if (aim.held(now) <= 0) return 'Pon el globo en la mira ' + (AIM_HOLD / 1000) + ' s';
+    return (aim.on ? 'Apuntando… ' : 'En pausa: faltan ') + (aim.left(now) / 1000).toFixed(1) + ' s';
   }
 
   function updateGame(now) {
@@ -856,7 +854,7 @@ class Course {
       showNote('Estás a ' + d.toFixed(1) + ' m · acércate a menos de ' + String(course.radius).replace('.', ',') + ' m para disparar');
       return;
     }
-    aim.reset();                                          // tras cada disparo hay que volver a apuntar 3 s
+    aim.reset();                                          // tras cada disparo hay que volver a sumar 3 s
     if (res === 'hit') {
       const bp = balloonPos(w, floorY(), idx, now);
       flash = { w, t: now, R: course.radius };
@@ -883,15 +881,15 @@ class Course {
     lasers.push({ ox: o.x, oy: o.y, ux: dx, uy: dy, len, hit, t: now });
   }
 
-  // Disparo en la vista de cámara (cualquier toque): solo se puede si el globo lleva 3 s en la mira (y a menos de 1 m). El láser
-  // sale hacia la mira (centro): acierta si el globo sigue bajo ella; si se ha escapado justo antes, falla y el rayo sigue de largo.
+  // Disparo en la vista de cámara (cualquier toque): solo se puede si el globo ha sumado 3 s en la mira (y a menos de 1 m). El láser
+  // sale hacia la mira (centro): acierta si el globo sigue bajo ella; si se ha escapado, falla y el rayo sigue de largo.
   function shootAR() {
     if (!course || course.done || !tracker.started) return;
     const W = arC.clientWidth, H = arC.clientHeight, ball = hitAR && hitAR.ball, now = performance.now();
     if (!course.inRange(tracker.s.cur)) { fire(false, W / 2, H / 2, ball); return; }     // solo avisa de la distancia: no se dispara
     if (!aim.armed) {
-      const over = !!ball && pointInEllipse(W / 2, H / 2, ball, 4), left = (AIM_HOLD - aim.held(now)) / 1000;
-      showNote(over ? 'Sigue apuntando: faltan ' + left.toFixed(1) + ' s para poder disparar' : 'Pon el globo en la mira ' + (AIM_HOLD / 1000) + ' s para poder disparar', 1500);
+      const over = !!ball && pointInEllipse(W / 2, H / 2, ball, 4), left = (aim.left(now) / 1000).toFixed(1);
+      showNote(over ? 'Sigue apuntando: faltan ' + left + ' s para poder disparar' : 'Pon el globo en la mira: faltan ' + left + ' s para poder disparar', 1500);
       return;
     }
     fire(!!ball && pointInEllipse(W / 2, H / 2, ball, 4), W / 2, H / 2, ball);
@@ -1109,7 +1107,7 @@ class Course {
       }
     }
 
-    // Punto de mira en el centro: ámbar con el globo encima (se carga un anillo durante 3 s), verde cuando ya se puede disparar
+    // Punto de mira en el centro: ámbar con el globo encima (se carga un anillo hasta sumar 3 s), verde cuando ya se puede disparar
     if (!course.done) {
       const ball = hitAR && hitAR.ball, over = !!ball && pointInEllipse(W / 2, H / 2, ball, 4);
       const armed = aim.armed, prog = aim.progress(now);
@@ -1125,7 +1123,7 @@ class Course {
         actx.strokeStyle = armed ? '#3ddc97' : '#ffb454'; actx.lineWidth = armed ? 6 + 2 * Math.sin(now / 90) : 5; actx.beginPath();
         actx.arc(cx, cy, rr, -Math.PI / 2, -Math.PI / 2 + 2 * Math.PI * prog); actx.stroke();
         actx.font = '800 15px system-ui,sans-serif'; actx.textAlign = 'center'; actx.textBaseline = 'middle';
-        actx.lineWidth = 4; actx.strokeStyle = 'rgba(0,0,0,.55)'; const lb = armed ? '¡DISPARA!' : ((AIM_HOLD - aim.held(now)) / 1000).toFixed(1) + ' s';
+        actx.lineWidth = 4; actx.strokeStyle = 'rgba(0,0,0,.55)'; const lb = armed ? (over ? '¡DISPARA!' : 'vuelve al globo') : (aim.left(now) / 1000).toFixed(1) + ' s';
         actx.strokeText(lb, cx, cy + rr + 22); actx.fillStyle = armed ? '#3ddc97' : '#ffb454'; actx.fillText(lb, cx, cy + rr + 22);
       }
     }
@@ -1293,7 +1291,7 @@ class Course {
 
   // ---------- Controles ----------
   app.addEventListener('beforexrselect', e => e.preventDefault());   // los toques en la interfaz no son "select" de XR
-  // Disparar: en la cámara, un toque en cualquier sitio (si el globo lleva 3 s en la mira); en el mapa, el círculo del punto
+  // Disparar: en la cámara, un toque en cualquier sitio (si el globo ha sumado 3 s en la mira); en el mapa, el círculo del punto
   app.addEventListener('pointerdown', e => {
     if (!course || course.done || !tracker.started) return;
     if (e.target && e.target.closest && e.target.closest('button')) return;
